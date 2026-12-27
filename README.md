@@ -10,7 +10,7 @@ license: MIT
 
 Built in pure Swift with **zero third-party dependencies** (AppKit, SwiftUI, Carbon, CryptoKit, SQLite3) and **zero Accessibility or Device Control permissions** — selecting a clip loads your clipboard cleanly for native <kbd>⌘V</kbd>.
 
-![MultiClip menu bar popover and mclip CLI](docs/screenshots/social-preview.png)
+![MultiClip menu bar popover and mclip CLI](https://cdn.jsdelivr.net/gh/michaelbrewer/multi-clip@e159f31/docs/screenshots/social-preview.png)
 
 ## Why MultiClip?
 
