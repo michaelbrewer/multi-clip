@@ -5,6 +5,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var model: AppModel
     @FocusState private var searchFocused: Bool
+    @State private var revealedIDs: Set<Int64> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,8 +39,10 @@ struct PopoverView: View {
         }
         .onDisappear {
             searchFocused = false
+            revealedIDs.removeAll()
         }
         .onChange(of: model.focusSearchTrigger) { _, _ in
+            revealedIDs.removeAll()
             searchFocused = false
             DispatchQueue.main.async {
                 searchFocused = true
@@ -161,6 +164,14 @@ struct PopoverView: View {
                                 ClipRowView(
                                     item: item,
                                     isSelected: idx == model.selectedIndex,
+                                    isRevealed: revealedIDs.contains(item.id),
+                                    onToggleReveal: {
+                                        if revealedIDs.contains(item.id) {
+                                            revealedIDs.remove(item.id)
+                                        } else {
+                                            revealedIDs.insert(item.id)
+                                        }
+                                    },
                                     model: model
                                 )
                                 .id(item.id)
@@ -212,6 +223,8 @@ struct PopoverView: View {
 private struct ClipRowView: View {
     let item: ClipItem
     let isSelected: Bool
+    let isRevealed: Bool
+    let onToggleReveal: () -> Void
     @ObservedObject var model: AppModel
     @State private var isHovered = false
 
@@ -226,7 +239,7 @@ private struct ClipRowView: View {
             leadingVisual
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.previewLine)
+                Text(item.previewLine(revealed: isRevealed))
                     .font(.system(size: 12.5))
                     .lineLimit(2)
                     .truncationMode(.tail)
@@ -239,14 +252,14 @@ private struct ClipRowView: View {
                             .foregroundStyle(.orange)
                     }
                     if item.masked {
-                        Label("MASKED", systemImage: "lock.shield.fill")
+                        Label(isRevealed ? "REVEALED" : "MASKED", systemImage: isRevealed ? "eye" : "lock.shield.fill")
                             .font(.system(size: 9, weight: .semibold))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.teal.opacity(0.16), in: RoundedRectangle(cornerRadius: 3))
-                            .foregroundStyle(.teal)
+                            .background((isRevealed ? Color.orange : Color.teal).opacity(0.16), in: RoundedRectangle(cornerRadius: 3))
+                            .foregroundStyle(isRevealed ? .orange : .teal)
                     }
-                    if item.kind == .richText {
+                    if item.isRichFormatted {
                         Text("FORMATTED")
                             .font(.system(size: 9, weight: .semibold))
                             .padding(.horizontal, 4)
@@ -270,7 +283,7 @@ private struct ClipRowView: View {
 
             Spacer(minLength: 4)
 
-            if isHovered || isSelected {
+            if isHovered || isSelected || isRevealed {
                 actionButtons
             }
         }
@@ -330,7 +343,19 @@ private struct ClipRowView: View {
 
     private var actionButtons: some View {
         HStack(spacing: 4) {
-            if item.kind == .richText {
+            if item.masked {
+                Button {
+                    onToggleReveal()
+                } label: {
+                    Image(systemName: isRevealed ? "eye.slash" : "eye")
+                        .font(.system(size: 11))
+                        .foregroundStyle(isRevealed ? .orange : .teal)
+                }
+                .buttonStyle(.borderless)
+                .help(isRevealed ? "Hide sensitive text" : "Temporarily reveal (auto-hides on close)")
+            }
+
+            if item.isRichFormatted {
                 Button {
                     model.select(item, mode: .rich)
                 } label: {

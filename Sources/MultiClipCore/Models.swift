@@ -66,6 +66,7 @@ public struct ClipItem: Identifiable, Codable, Equatable, Sendable {
     public let kind: ClipKind
     public let contentHash: String
     public let plainText: String?
+    public let maskedText: String?
     public let rtfData: Data?
     public let htmlData: Data?
     public let imagePath: String?
@@ -86,6 +87,7 @@ public struct ClipItem: Identifiable, Codable, Equatable, Sendable {
         kind: ClipKind,
         contentHash: String,
         plainText: String?,
+        maskedText: String? = nil,
         rtfData: Data?,
         htmlData: Data?,
         imagePath: String?,
@@ -105,6 +107,7 @@ public struct ClipItem: Identifiable, Codable, Equatable, Sendable {
         self.kind = kind
         self.contentHash = contentHash
         self.plainText = plainText
+        self.maskedText = maskedText
         self.rtfData = rtfData
         self.htmlData = htmlData
         self.imagePath = imagePath
@@ -137,9 +140,19 @@ public struct ClipItem: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var previewLine: String {
+        previewLine(revealed: false)
+    }
+
+    public func previewLine(revealed: Bool) -> String {
         switch kind {
         case .text, .richText:
-            let collapsed = (plainText ?? "")
+            let raw: String
+            if masked && !revealed {
+                raw = maskedText ?? plainText ?? ""
+            } else {
+                raw = plainText ?? ""
+            }
+            let collapsed = raw
                 .replacingOccurrences(of: "\r\n", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
                 .replacingOccurrences(of: "\t", with: " ")

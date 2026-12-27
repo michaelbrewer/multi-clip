@@ -6,7 +6,7 @@ license: MIT
 
 # MultiClip
 
-**A fast, native macOS clipboard manager and CLI (`mclip`) that pastes plain text by default, saves copied screenshots to a browsable folder, and masks secrets before they hit disk.**
+**A fast, native macOS clipboard manager and CLI (`mclip`) that pastes plain text by default, saves copied screenshots to a browsable folder, and hides sensitive cards & keys in the viewer until you reveal them.**
 
 Built in pure Swift with **zero third-party dependencies** (AppKit, SwiftUI, Carbon, CryptoKit, SQLite3) and **zero Accessibility or Device Control permissions** — selecting a clip loads your clipboard cleanly for native <kbd>⌘V</kbd>.
 
@@ -17,7 +17,7 @@ Built in pure Swift with **zero third-party dependencies** (AppKit, SwiftUI, Car
 - **Multi-item history & instant search (<kbd>⌥⇧V</kbd>)** — Captures plain text, rich text (RTF/HTML), images/screenshots, and Finder files in a fast local SQLite store with search, type filters (`All`, `Text`, `Images`, `Files`, `Pinned`), and pinning.
 - **Plain-text default, formatting on demand** — Saves original RTF/HTML into history first, then strips live clipboard formatting so everyday <kbd>⌘V</kbd> stays clean — while <kbd>⇧↩</kbd> (or `mclip use 0 --rich`) still restores full formatting when you want it, with a per-app allowlist (`excludedPlainTextApps`).
 - **Browsable copied images folder** — Every copied image or screenshot is auto-saved as a `.png` in `~/Pictures/MultiClip` (configurable), so you can pick it directly in any web or app upload dialog (`NSOpenPanel`), drag thumbnails straight out of the popover, reveal in Finder, or copy its path (for <kbd>⌘⇧G</kbd> in file dialogs, or via `mclip path`).
-- **Automatic PII & secret masking (ON by default)** — Redacts Luhn+IIN-validated credit cards, US SSNs, PEM private keys, Stripe/GitHub/AWS/OpenAI/Anthropic/Slack/Google API keys, JWTs, and database URI passwords *before* saving to SQLite (and drops RTF/HTML blobs on masked clips) while leaving your immediate <kbd>⌘V</kbd> untouched.
+- **Automatic PII & secret masking (ON by default)** — Hides Luhn+IIN-validated credit cards, US SSNs, PEM private keys, AWS Access Key IDs & labeled AWS secrets/session tokens, Stripe/GitHub/OpenAI/Anthropic/Slack/Google API keys, JWTs, and database URI passwords in the clipboard viewer and `mclip list`/`search` until you click the eye icon (or pass `--reveal`), while clicking or pasting still copies the real value cleanly.
 - **Configurable limits & auto-expiry** — Set max item count, TTL expiry hours, max disk budget (MB), and max single-item size (MB). Pinned items are exempt from expiry and pruning.
 - **First-class CLI (`mclip`)** — Shares the exact same SQLite database, images folder, and JSON settings (live-reloaded by `MultiClip.app`).
 - **Zero Accessibility permissions** — Selecting an item writes cleanly to the system pasteboard for native <kbd>⌘V</kbd>, so you never have to grant Accessibility or Device Control permissions.
@@ -83,6 +83,7 @@ mclip path                   # path to latest copied image or file
 
 # Browse, search, restore, pin
 mclip list -n 15
+mclip list --reveal          # show masked PII/secrets in output
 mclip list --type image --json
 mclip search "invoice"
 mclip use 2                  # load item 2 onto live clipboard
@@ -107,7 +108,7 @@ mclip open-images
 
 - **100% local, zero telemetry** — All history stays on your Mac in `~/Library/Application Support/MultiClip/` (`0700` directory with `0600` `history.sqlite3` and `config.json`) and `~/Pictures/MultiClip/`.
 - **Zero Accessibility permissions** — MultiClip only reads and writes `NSPasteboard`; it never requests Accessibility, Input Monitoring, or Automation permissions.
-- **Automatic PII & secret redaction (ON by default)** — Before hashing or writing to SQLite, `SensitiveDataMasker` redacts credit cards (Luhn + IIN validated), US SSNs, PEM private keys, Stripe/GitHub/AWS/OpenAI/Anthropic/Slack/Google API keys, JWTs, and database URI passwords (`postgres`, `mysql`, `mongodb`, `redis`). Masked items also drop RTF/HTML blobs so unredacted secrets never touch disk, while your immediate live clipboard stays intact for your first <kbd>⌘V</kbd>. Toggleable via Settings or `mclip config set maskSensitiveData false`.
+- **Automatic PII & secret masking (ON by default)** — `SensitiveDataMasker` detects credit cards (Luhn + IIN validated), US SSNs, PEM private keys, AWS Access Key IDs (`AKIA`/`ASIA`) & labeled `AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN`, Stripe/GitHub/OpenAI/Anthropic/Slack/Google API keys, JWTs, and database URI passwords (`postgres`, `mysql`, `mongodb`, `redis`). Detected items are masked in the menu bar viewer, search queries, and `mclip list`/`search` (including `--json`) until you explicitly click Reveal (which auto-hides on close) or pass `--reveal` — while clicking, `mclip use`, and `mclip paste` still copy the real value. Because copy/paste and reveal remain functional, the underlying value is stored locally in `0600` SQLite (subject to your auto-expiry TTL). Toggleable via Settings or `mclip config set maskSensitiveData false`.
 - **Pasteboard markers & password managers** — Automatically skips `org.nspasteboard.ConcealedType`, `TransientType`, `AutoGeneratedType`, 1Password/text-expander transient markers, and common password managers (`1Password`, `Bitwarden`, `Apple Passwords`, `Keychain Access`, `KeePassXC`) by default, with optional Universal Clipboard filtering (`ignoreRemoteClipboard`).
 
 ## Packaging & Release

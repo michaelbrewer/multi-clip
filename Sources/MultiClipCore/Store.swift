@@ -71,6 +71,7 @@ public final class ClipStore: @unchecked Sendable {
             byte_size INTEGER NOT NULL DEFAULT 0,
             pinned INTEGER NOT NULL DEFAULT 0,
             masked INTEGER NOT NULL DEFAULT 0,
+            masked_text TEXT,
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL
         );
@@ -78,6 +79,7 @@ public final class ClipStore: @unchecked Sendable {
         CREATE INDEX IF NOT EXISTS idx_clips_kind ON clips(kind);
         """)
         try ensureColumnExists(table: "clips", column: "masked", definition: "INTEGER NOT NULL DEFAULT 0")
+        try ensureColumnExists(table: "clips", column: "masked_text", definition: "TEXT")
     }
 
     private func ensureColumnExists(table: String, column: String, definition: String) throws {
@@ -118,9 +120,10 @@ public final class ClipStore: @unchecked Sendable {
             return nil
         }
 
-        // Redact PII/secrets before hashing or persisting; drop RTF/HTML blobs so raw PII never hits disk.
+        // Detect PII/secrets so the viewer and CLI list hide them by default while copy/paste & reveal still work.
         var draft = rawDraft
         var wasMasked = false
+        var maskedDisplayText: String?
         if config.maskSensitiveData {
             var effectiveSourceURL = rawDraft.sourceURL
             var sourceURLMasked = false
@@ -140,14 +143,21 @@ public final class ClipStore: @unchecked Sendable {
 
                 if plainMasked || sourceURLMasked || htmlHasSensitive || rtfHasSensitive {
                     wasMasked = true
-                    draft = ClipDraft(
-                        kind: .text,
-                        plainText: plainResult?.text ?? rawDraft.plainText,
-                        rtfData: nil,
-                        htmlData: nil,
-                        sourceApp: rawDraft.sourceApp,
-                        sourceURL: effectiveSourceURL
-                    )
+                    if plainMasked {
+                        maskedDisplayText = plainResult?.text
+                    } else {
+                        maskedDisplayText = "•••••••• (sensitive content)"
+                    }
+                    if sourceURLMasked {
+                        draft = ClipDraft(
+                            kind: rawDraft.kind,
+                            plainText: rawDraft.plainText,
+                            rtfData: rawDraft.rtfData,
+                            htmlData: rawDraft.htmlData,
+                            sourceApp: rawDraft.sourceApp,
+                            sourceURL: effectiveSourceURL
+                        )
+                    }
                 }
             } else if sourceURLMasked {
                 wasMasked = true
@@ -200,7 +210,8 @@ public final class ClipStore: @unchecked Sendable {
                     image_path = COALESCE(?, image_path),
                     source_app = COALESCE(?, source_app),
                     source_url = COALESCE(?, source_url),
-                    masked = CASE WHEN ? = 1 THEN 1 ELSE masked END
+                    masked = CASE WHEN ? = 1 THEN 1 ELSE masked END,
+                    masked_text = COALESCE(?, masked_text)
                 WHERE id = ?;
                 """
                 var stmt: OpaquePointer?
@@ -213,7 +224,8 @@ public final class ClipStore: @unchecked Sendable {
                 bindOptionalText(stmt, index: 3, value: draft.sourceApp)
                 bindOptionalText(stmt, index: 4, value: draft.sourceURL)
                 sqlite3_bind_int(stmt, 5, wasMasked ? 1 : 0)
-                sqlite3_bind_int64(stmt, 6, existing.id)
+                bindOptionalText(stmt, index: 6, value: maskedDisplayText)
+                sqlite3_bind_int64(stmt, 7, existing.id)
                 if sqlite3_step(stmt) != SQLITE_DONE {
                     throw StoreError.sqlFailed(currentError())
                 }
@@ -239,8 +251,8 @@ public final class ClipStore: @unchecked Sendable {
                 INSERT INTO clips (
                     kind, content_hash, plain_text, rtf_data, html_data,
                     image_path, image_width, image_height, file_paths_json,
-                    source_app, source_url, byte_size, pinned, masked, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?);
+                    source_app, source_url, byte_size, pinned, masked, masked_text, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?);
                 """
                 var stmt: OpaquePointer?
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
@@ -261,8 +273,9 @@ public final class ClipStore: @unchecked Sendable {
                 bindOptionalText(stmt, index: 11, value: draft.sourceURL)
                 sqlite3_bind_int64(stmt, 12, Int64(draft.estimatedByteSize))
                 sqlite3_bind_int(stmt, 13, wasMasked ? 1 : 0)
-                sqlite3_bind_double(stmt, 14, nowTs)
+                bindOptionalText(stmt, index: 14, value: maskedDisplayText)
                 sqlite3_bind_double(stmt, 15, nowTs)
+                sqlite3_bind_double(stmt, 16, nowTs)
 
                 if sqlite3_step(stmt) != SQLITE_DONE {
                     throw StoreError.sqlFailed(currentError())
@@ -320,7 +333,8 @@ public final class ClipStore: @unchecked Sendable {
                 .replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "%", with: "\\%")
                 .replacingOccurrences(of: "_", with: "\\_")
-            clauses.append("(plain_text LIKE ? ESCAPE '\\' OR file_paths_json LIKE ? ESCAPE '\\' OR image_path LIKE ? ESCAPE '\\' OR source_app LIKE ? ESCAPE '\\' OR source_url LIKE ? ESCAPE '\\')")
+            // Search only visible (masked) text on masked items so queries cannot probe hidden digits/keys.
+            clauses.append("(CASE WHEN masked = 1 THEN COALESCE(masked_text, '') ELSE COALESCE(plain_text, '') END LIKE ? ESCAPE '\\' OR file_paths_json LIKE ? ESCAPE '\\' OR image_path LIKE ? ESCAPE '\\' OR source_app LIKE ? ESCAPE '\\' OR source_url LIKE ? ESCAPE '\\')")
             let pattern = "%\(escaped)%"
             for _ in 0..<5 { textBinds.append(pattern) }
         }
@@ -330,7 +344,7 @@ public final class ClipStore: @unchecked Sendable {
         let sql = """
         SELECT id, kind, content_hash, plain_text, \(blobCols),
                image_path, image_width, image_height, file_paths_json,
-               source_app, source_url, byte_size, pinned, masked, created_at, updated_at,
+               source_app, source_url, byte_size, pinned, masked, masked_text, created_at, updated_at,
                (kind = 'rich_text' AND (rtf_data IS NOT NULL OR html_data IS NOT NULL)) AS has_formatting
         FROM clips
         \(whereClause)
@@ -354,7 +368,7 @@ public final class ClipStore: @unchecked Sendable {
 
         var results: [ClipItem] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            if let item = readRow(stmt, hasFormattingColumn: 17) {
+            if let item = readRow(stmt, hasFormattingColumn: 18) {
                 results.append(item)
             }
         }
@@ -572,7 +586,7 @@ public final class ClipStore: @unchecked Sendable {
         let sql = """
         SELECT id, kind, content_hash, plain_text, rtf_data, html_data,
                image_path, image_width, image_height, file_paths_json,
-               source_app, source_url, byte_size, pinned, masked, created_at, updated_at
+               source_app, source_url, byte_size, pinned, masked, masked_text, created_at, updated_at
         FROM clips WHERE id = ? LIMIT 1;
         """
         var stmt: OpaquePointer?
@@ -589,7 +603,7 @@ public final class ClipStore: @unchecked Sendable {
         let sql = """
         SELECT id, kind, content_hash, plain_text, rtf_data, html_data,
                image_path, image_width, image_height, file_paths_json,
-               source_app, source_url, byte_size, pinned, masked, created_at, updated_at
+               source_app, source_url, byte_size, pinned, masked, masked_text, created_at, updated_at
         FROM clips WHERE content_hash = ? LIMIT 1;
         """
         var stmt: OpaquePointer?
@@ -669,6 +683,7 @@ public final class ClipStore: @unchecked Sendable {
             kind: kind,
             contentHash: hash,
             plainText: readOptionalText(stmt, index: 3),
+            maskedText: readOptionalText(stmt, index: 15),
             rtfData: readOptionalBlob(stmt, index: 4),
             htmlData: readOptionalBlob(stmt, index: 5),
             imagePath: readOptionalText(stmt, index: 6),
@@ -681,8 +696,8 @@ public final class ClipStore: @unchecked Sendable {
             pinned: sqlite3_column_int(stmt, 13) != 0,
             masked: sqlite3_column_int(stmt, 14) != 0,
             hasFormatting: hasFormatting,
-            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 15)),
-            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 16))
+            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 16)),
+            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 17))
         )
     }
 

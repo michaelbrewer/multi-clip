@@ -45,8 +45,8 @@ func printUsage() {
                                                         Output latest or indexed clip
       mclip path [index|#id]                            Print browsable file path (image/file)
       mclip use <index|#id> [--rich|--file|--path]      Put history item back on live clipboard
-      mclip list [-n N] [--type text|rich_text|image|file] [--pinned] [--json]
-      mclip search <query> [-n N] [--json]              Search clipboard history
+      mclip list [-n N] [--type text|rich_text|image|file] [--pinned] [--reveal] [--json]
+      mclip search <query> [-n N] [--reveal] [--json]   Search clipboard history
       mclip pin <index|#id>                             Pin item (exempt from expiry/pruning)
       mclip unpin <index|#id>                           Unpin item
       mclip delete <index|#id>                          Delete an item
@@ -388,6 +388,7 @@ private func handleList(args: [String], store: ClipStore) throws {
     var kind: ClipKind?
     var pinnedOnly = false
     var asJSON = false
+    var reveal = false
 
     var i = 0
     while i < args.count {
@@ -408,6 +409,8 @@ private func handleList(args: [String], store: ClipStore) throws {
             kind = parsed
         case "--pinned":
             pinnedOnly = true
+        case "--reveal":
+            reveal = true
         case "--json":
             asJSON = true
         default:
@@ -417,12 +420,13 @@ private func handleList(args: [String], store: ClipStore) throws {
     }
 
     let items = try store.list(limit: limit, kind: kind, pinnedOnly: pinnedOnly, includeBlobs: false)
-    try printItems(items, asJSON: asJSON)
+    try printItems(items, asJSON: asJSON, reveal: reveal)
 }
 
 private func handleSearch(args: [String], store: ClipStore) throws {
     var limit = 20
     var asJSON = false
+    var reveal = false
     var queryParts: [String] = []
 
     var i = 0
@@ -434,6 +438,8 @@ private func handleSearch(args: [String], store: ClipStore) throws {
                 throw CLIError.usage("Invalid value for -n/--limit")
             }
             limit = max(1, n)
+        case "--reveal":
+            reveal = true
         case "--json":
             asJSON = true
         default:
@@ -444,23 +450,24 @@ private func handleSearch(args: [String], store: ClipStore) throws {
 
     let query = queryParts.joined(separator: " ")
     guard !query.isEmpty else {
-        throw CLIError.usage("Usage: mclip search <query> [-n N] [--json]")
+        throw CLIError.usage("Usage: mclip search <query> [-n N] [--reveal] [--json]")
     }
 
     let items = try store.list(limit: limit, search: query, includeBlobs: false)
-    try printItems(items, asJSON: asJSON)
+    try printItems(items, asJSON: asJSON, reveal: reveal)
 }
 
-private func printItems(_ items: [ClipItem], asJSON: Bool) throws {
+private func printItems(_ items: [ClipItem], asJSON: Bool, reveal: Bool) throws {
     let iso = ISO8601DateFormatter()
     if asJSON {
         let payload = items.enumerated().map { idx, item in
-            JSONClipOutput(
+            let safePlainText = (item.masked && !reveal) ? (item.maskedText ?? item.previewLine) : item.plainText
+            return JSONClipOutput(
                 index: idx,
                 id: item.id,
                 kind: item.kind.rawValue,
-                preview: item.previewLine,
-                plainText: item.plainText,
+                preview: item.previewLine(revealed: reveal),
+                plainText: safePlainText,
                 hasFormatting: item.isRichFormatted,
                 imagePath: item.imagePath,
                 imageWidth: item.imageWidth,
@@ -507,7 +514,7 @@ private func printItems(_ items: [ClipItem], asJSON: Bool) throws {
         let when = rel.localizedString(for: item.updatedAt, relativeTo: now)
         let idxPad = String(idx).padding(toLength: 2, withPad: " ", startingAt: 0)
         let idPad = "#\(item.id)".padding(toLength: 5, withPad: " ", startingAt: 0)
-        print("[\(idxPad)] \(idPad) \(pinMark) \(badge)  \(item.previewLine)  (\(item.formattedByteSize), \(when))")
+        print("[\(idxPad)] \(idPad) \(pinMark) \(badge)  \(item.previewLine(revealed: reveal))  (\(item.formattedByteSize), \(when))")
     }
 }
 

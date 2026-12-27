@@ -12,6 +12,9 @@ public enum SensitiveDataMasker {
         pattern: #"\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)://([^:/@\s]+):([^@\s]+)@"#,
         options: [.caseInsensitive]
     )
+    private static let labeledSecretRegex = try! NSRegularExpression(
+        pattern: #"(?i)\b((?:aws_secret_access_key|secretaccesskey|aws_session_token|sessiontoken)["']?\s*[:=]\s*["']?)([A-Za-z0-9/+=_-]{20,})"#
+    )
     private static let tokenRules: [(category: String, regex: NSRegularExpression, prefixLen: Int)] = [
         ("jwt", try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])"#), 3),
         ("api_key", try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_-])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])"#), 8),
@@ -54,6 +57,15 @@ public enum SensitiveDataMasker {
             let user = nsText.substring(with: match.range(at: 2))
             addCategory("db_password")
             return "\(scheme)://\(user):••••••••@"
+        }
+
+        // 2b. Labeled AWS secret access keys & session tokens (.env, ~/.aws/credentials, JSON)
+        text = replaceMatches(in: text, regex: labeledSecretRegex) { match, nsText in
+            let prefix = nsText.substring(with: match.range(at: 1))
+            let secret = nsText.substring(with: match.range(at: 2))
+            addCategory("aws_secret")
+            let suffix = String(secret.suffix(4))
+            return "\(prefix)••••••••\(suffix)"
         }
 
         // 3. High-confidence API keys & JWTs

@@ -113,7 +113,7 @@ struct SettingsView: View {
                     section("Behavior & Privacy") {
                         Toggle("Auto-mask credit cards, SSNs & API keys", isOn: $draft.maskSensitiveData)
                             .onChange(of: draft.maskSensitiveData) { _, _ in apply() }
-                        Text("Masks detected PII/secrets in saved history while leaving your immediate ⌘V paste untouched.")
+                        Text("Hides detected cards, SSNs & keys in the viewer until you click Reveal; selecting or pasting still copies the real value.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 

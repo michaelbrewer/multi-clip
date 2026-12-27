@@ -281,11 +281,14 @@ final class MultiClipCoreTests: XCTestCase {
         XCTAssertEqual(ssn.categories, ["ssn"])
         XCTAssertEqual(ssn.text, "SSN: •••-••-6789, invalid: 000-45-6789 666-12-3456 912-34-5678")
 
-        // API keys, DB password, JWT, and PEM private keys
+        // API keys, labeled AWS secrets, DB password, JWT, and PEM private keys
         let secrets = SensitiveDataMasker.mask("""
         STRIPE=sk_live_1234567890abcdef1234
         GH=ghp_abcdefghijklmnopqrstuvwxyz123456
         AWS=AKIAIOSFODNN7EXAMPLE
+        AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+        aws_session_token = FwoGZXIvYXdzEBYaDExampleSessionTokenValue9999
+        "SecretAccessKey": "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789+/"
         DB=postgresql://admin:supersecret@db.internal:5432/prod
         JWT=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U
         -----BEGIN OPENSSH PRIVATE KEY-----
@@ -296,18 +299,24 @@ final class MultiClipCoreTests: XCTestCase {
         XCTAssertFalse(secrets.text.contains("supersecret"))
         XCTAssertFalse(secrets.text.contains("1234567890abcdef"))
         XCTAssertFalse(secrets.text.contains("b3BlbnNzaC"))
+        XCTAssertFalse(secrets.text.contains("wJalrXUtnFEMI"))
+        XCTAssertFalse(secrets.text.contains("FwoGZXIvYXdzEBYa"))
+        XCTAssertFalse(secrets.text.contains("aBcDeFgHiJkLmNoP"))
         XCTAssertTrue(secrets.text.contains("sk_live_••••••••1234"))
         XCTAssertTrue(secrets.text.contains("ghp_••••••••3456"))
         XCTAssertTrue(secrets.text.contains("AKIA••••••••MPLE"))
+        XCTAssertTrue(secrets.text.contains("AWS_SECRET_ACCESS_KEY=••••••••EKEY"))
+        XCTAssertTrue(secrets.text.contains("aws_session_token = ••••••••9999"))
+        XCTAssertTrue(secrets.text.contains(#""SecretAccessKey": "••••••••89+/"#))
         XCTAssertTrue(secrets.text.contains("postgresql://admin:••••••••@db.internal:5432/prod"))
         XCTAssertTrue(secrets.text.contains("[REDACTED PRIVATE KEY]"))
     }
 
-    func testPIIMaskingPreservesLiveClipboardAndScrubsRichBlobsFromStore() throws {
+    func testPIIMaskingHidesInViewerWhilePreservingCopyPasteAndReveal() throws {
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
 
-        let rawCard = "4242-4242-4242-4242"
+        let rawCard = "4532-1488-0343-6464"
         let html = Data("<b>\(rawCard)</b>".utf8)
         pb.clearContents()
         let item = NSPasteboardItem()
@@ -323,23 +332,34 @@ final class MultiClipCoreTests: XCTestCase {
             PasteboardService.captureCurrent(from: pb, store: store, config: cfg, frontmostApp: "com.apple.Safari")
         )
 
-        // Stored history item must be masked and stripped of raw HTML/RTF blobs
+        // Viewer preview is masked by default, reveal returns real text, and underlying value stays copyable
         XCTAssertTrue(saved.masked)
-        XCTAssertEqual(saved.kind, .text)
-        XCTAssertEqual(saved.plainText, "••••-••••-••••-4242")
-        XCTAssertNil(saved.htmlData)
-        XCTAssertNil(saved.rtfData)
+        XCTAssertEqual(saved.maskedText, "••••-••••-••••-6464")
+        XCTAssertEqual(saved.previewLine, "••••-••••-••••-6464")
+        XCTAssertEqual(saved.previewLine(revealed: true), rawCard)
+        XCTAssertEqual(saved.plainText, rawCard)
 
         // Live clipboard still holds the unmasked card so immediate Cmd+V works
         XCTAssertEqual(pb.string(forType: .string), rawCard)
 
-        // With maskSensitiveData = false, raw text is stored as-is
+        // Restoring the masked item from history puts the REAL card back onto the pasteboard
+        pb.clearContents()
+        pb.setString("something-else", forType: .string)
+        XCTAssertTrue(PasteboardService.write(item: saved, mode: .plain, to: pb, markInternal: true))
+        XCTAssertEqual(pb.string(forType: .string), rawCard)
+
+        // Searching hidden middle digits must NOT match; searching visible last 4 matches
+        XCTAssertTrue(try store.list(limit: 10, search: "1488").isEmpty)
+        XCTAssertEqual(try store.list(limit: 10, search: "6464").map(\.id), [saved.id])
+
+        // With maskSensitiveData = false, new items are not masked
         cfg.maskSensitiveData = false
+        let otherCard = "4242-4242-4242-4242"
         let unmasked = try XCTUnwrap(
-            store.save(draft: ClipDraft(kind: .text, plainText: rawCard), config: cfg)
+            store.save(draft: ClipDraft(kind: .text, plainText: otherCard), config: cfg)
         )
         XCTAssertFalse(unmasked.masked)
-        XCTAssertEqual(unmasked.plainText, rawCard)
+        XCTAssertEqual(unmasked.previewLine, otherCard)
     }
 
     func testCardTrailingCVVExpiryFullwidthAndPEMLinearScan() throws {
@@ -385,11 +405,11 @@ final class MultiClipCoreTests: XCTestCase {
         XCTAssertFalse(SensitiveDataMasker.containsSensitiveData(adversarial))
     }
 
-    func testPIIScrubbingInHTMLRTFAndSourceURL() throws {
+    func testPIIMaskingInHTMLRTFAndSourceURL() throws {
         var cfg = config!
         cfg.maskSensitiveData = true
 
-        // 1. Secret hidden inside htmlData link href with benign plainText
+        // 1. Secret hidden inside htmlData link href with benign plainText -> flagged masked, real value still copyable
         let htmlDraft = ClipDraft(
             kind: .richText,
             plainText: "link",
@@ -397,10 +417,9 @@ final class MultiClipCoreTests: XCTestCase {
         )
         let savedHTML = try XCTUnwrap(store.save(draft: htmlDraft, config: cfg))
         XCTAssertTrue(savedHTML.masked)
-        XCTAssertEqual(savedHTML.kind, .text)
+        XCTAssertEqual(savedHTML.previewLine, "•••••••• (sensitive content)")
+        XCTAssertEqual(savedHTML.previewLine(revealed: true), "link")
         XCTAssertEqual(savedHTML.plainText, "link")
-        XCTAssertNil(savedHTML.htmlData)
-        XCTAssertNil(savedHTML.rtfData)
 
         // 2. Secret hidden inside rtfData with benign plainText
         let rtfDraft = ClipDraft(
@@ -410,11 +429,10 @@ final class MultiClipCoreTests: XCTestCase {
         )
         let savedRTF = try XCTUnwrap(store.save(draft: rtfDraft, config: cfg))
         XCTAssertTrue(savedRTF.masked)
-        XCTAssertEqual(savedRTF.kind, .text)
-        XCTAssertNil(savedRTF.rtfData)
-        XCTAssertNil(savedRTF.htmlData)
+        XCTAssertEqual(savedRTF.previewLine, "•••••••• (sensitive content)")
+        XCTAssertEqual(savedRTF.plainText, "API docs")
 
-        // 3. Secret inside sourceURL gets masked and drops rich blobs
+        // 3. Secret inside sourceURL gets masked in metadata while clip stays usable
         let urlDraft = ClipDraft(
             kind: .richText,
             plainText: "dashboard",
@@ -423,9 +441,8 @@ final class MultiClipCoreTests: XCTestCase {
         )
         let savedURL = try XCTUnwrap(store.save(draft: urlDraft, config: cfg))
         XCTAssertTrue(savedURL.masked)
-        XCTAssertEqual(savedURL.kind, .text)
         XCTAssertEqual(savedURL.sourceURL, "postgresql://u:••••••••@db/app")
-        XCTAssertNil(savedURL.htmlData)
+        XCTAssertEqual(savedURL.plainText, "dashboard")
     }
 
     func testMaxStorageMBPruningBudget() throws {
