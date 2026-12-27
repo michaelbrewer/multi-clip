@@ -1,7 +1,6 @@
 cask "multi-clip" do
   version "1.0.0"
-  # Pin to dist/MultiClip-1.0.0.dmg.sha256 after publishing the v1.0.0 release.
-  sha256 :no_check
+  sha256 "e140ad53afc7e5859ecfb5d93a0f670c219604f6086e1f2f44d297a00872d1cc"
 
   url "https://github.com/michaelbrewer/multi-clip/releases/download/v#{version}/MultiClip-#{version}.dmg"
   name "MultiClip"
