@@ -21,7 +21,7 @@ struct PopoverView: View {
                 footerBar
             }
         }
-        .frame(width: 420, height: 540)
+        .frame(width: 450, height: 540)
         .overlay(alignment: .bottom) {
             if let toast = model.toastMessage {
                 Text(toast)
@@ -245,46 +245,59 @@ private struct ClipRowView: View {
                     .truncationMode(.tail)
                     .foregroundStyle(.primary)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     if item.pinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 9))
                             .foregroundStyle(.orange)
                     }
                     if item.masked {
-                        Label(isRevealed ? "REVEALED" : "MASKED", systemImage: isRevealed ? "eye" : "lock.shield.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background((isRevealed ? Color.orange : Color.teal).opacity(0.16), in: RoundedRectangle(cornerRadius: 3))
-                            .foregroundStyle(isRevealed ? .orange : .teal)
+                        HStack(spacing: 3) {
+                            Image(systemName: isRevealed ? "eye" : "lock.shield.fill")
+                            Text(isRevealed ? "REVEALED" : "MASKED")
+                        }
+                        .font(.system(size: 9, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1.5)
+                        .background((isRevealed ? Color.orange : Color.teal).opacity(0.16), in: RoundedRectangle(cornerRadius: 3))
+                        .foregroundStyle(isRevealed ? .orange : .teal)
                     }
                     if item.isRichFormatted {
-                        Text("FORMATTED")
+                        Text("RICH")
                             .font(.system(size: 9, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
+                            .padding(.vertical, 1.5)
                             .background(Color.purple.opacity(0.16), in: RoundedRectangle(cornerRadius: 3))
                             .foregroundStyle(.purple)
                     }
                     if let app = shortAppName(item.sourceApp) {
                         Text(app)
                             .font(.caption2)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .foregroundStyle(.secondary)
                     }
                     Text(item.formattedByteSize)
                         .font(.caption2)
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(.tertiary)
                     Text(Self.relativeFormatter.localizedString(for: item.updatedAt, relativeTo: Date()))
                         .font(.caption2)
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(.tertiary)
                 }
             }
-
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if isHovered || isSelected || isRevealed {
                 actionButtons
+                    .fixedSize()
             }
         }
         .padding(.horizontal, 8)
