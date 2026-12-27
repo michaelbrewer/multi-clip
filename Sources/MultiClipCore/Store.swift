@@ -29,6 +29,7 @@ public final class ClipStore: @unchecked Sendable {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
+        Self.excludeFromBackup(paths.appSupportDir)
 
         var handle: OpaquePointer?
         let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
@@ -42,11 +43,46 @@ public final class ClipStore: @unchecked Sendable {
         }
         self.db = handle
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.databaseURL.path)
+        Self.excludeFromBackup(paths.databaseURL)
 
         try execute("PRAGMA busy_timeout=5000;")
+        try execute("PRAGMA secure_delete=ON;")
         try execute("PRAGMA journal_mode=WAL;")
         try execute("PRAGMA synchronous=NORMAL;")
+        Self.hardenSQLiteSidecars(databaseURL: paths.databaseURL)
         try migrate()
+    }
+
+    public static func excludeFromBackup(_ url: URL) {
+        var mutableURL = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutableURL.setResourceValues(values)
+    }
+
+    public static func prepareSecureImagesDirectory(at imagesDir: URL) throws {
+        let fm = FileManager.default
+        let existed = fm.fileExists(atPath: imagesDir.path)
+        try fm.createDirectory(
+            at: imagesDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        if !existed {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: imagesDir.path)
+        }
+        excludeFromBackup(imagesDir)
+    }
+
+    private static func hardenSQLiteSidecars(databaseURL: URL) {
+        let fm = FileManager.default
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = URL(fileURLWithPath: databaseURL.path + suffix)
+            if fm.fileExists(atPath: sidecar.path) {
+                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sidecar.path)
+                excludeFromBackup(sidecar)
+            }
+        }
     }
 
     deinit {
@@ -427,12 +463,17 @@ public final class ClipStore: @unchecked Sendable {
             : "SELECT id, image_path FROM clips WHERE pinned = 0;"
         let rows = try fetchIdAndPathsLocked(sql: sql)
         try deleteRowsLocked(idsAndPaths: rows, imagesDir: imagesDir)
+        // Truncate WAL and compact free pages so deleted secrets don't linger on disk.
+        try? execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        try? execute("VACUUM;")
+        Self.hardenSQLiteSidecars(databaseURL: paths.databaseURL)
     }
 
-    public func prune(config: MultiClipConfig, now: Date = Date()) throws {
+    @discardableResult
+    public func prune(config: MultiClipConfig, now: Date = Date()) throws -> Int {
         lock.lock()
         defer { lock.unlock() }
-        try pruneLocked(config: config, now: now)
+        return try pruneLocked(config: config, now: now)
     }
 
     public func stats() throws -> ClipStats {
@@ -463,8 +504,21 @@ public final class ClipStore: @unchecked Sendable {
 
     // MARK: - Private helpers
 
-    private func pruneLocked(config: MultiClipConfig, now: Date) throws {
+    @discardableResult
+    private func pruneLocked(config: MultiClipConfig, now: Date) throws -> Int {
         let imagesDir = config.resolvedImagesURL
+        var deletedCount = 0
+
+        // 0. Short TTL for unpinned masked/sensitive items (e.g. 15 minutes)
+        if config.sensitiveExpiryMinutes > 0 {
+            let cutoff = now.timeIntervalSince1970 - Double(config.sensitiveExpiryMinutes) * 60.0
+            let expiredSensitive = try fetchIdAndPathsLocked(
+                sql: "SELECT id, image_path FROM clips WHERE pinned = 0 AND masked = 1 AND updated_at < ?;",
+                doubleArg: cutoff
+            )
+            deletedCount += expiredSensitive.count
+            try deleteRowsLocked(idsAndPaths: expiredSensitive, imagesDir: imagesDir)
+        }
 
         // 1. TTL expiration (unpinned only)
         if config.expiryHours > 0 {
@@ -473,6 +527,7 @@ public final class ClipStore: @unchecked Sendable {
                 sql: "SELECT id, image_path FROM clips WHERE pinned = 0 AND updated_at < ?;",
                 doubleArg: cutoff
             )
+            deletedCount += expired.count
             try deleteRowsLocked(idsAndPaths: expired, imagesDir: imagesDir)
         }
 
@@ -487,6 +542,7 @@ public final class ClipStore: @unchecked Sendable {
                 """,
                 intArg: Int64(config.maxItems)
             )
+            deletedCount += overflow.count
             try deleteRowsLocked(idsAndPaths: overflow, imagesDir: imagesDir)
         }
 
@@ -514,8 +570,11 @@ public final class ClipStore: @unchecked Sendable {
                 }
             }
             sqlite3_finalize(stmt)
+            deletedCount += toDelete.count
             try deleteRowsLocked(idsAndPaths: toDelete, imagesDir: imagesDir)
         }
+
+        return deletedCount
     }
 
     private static let maxBlobScanBytes = 512 * 1024
@@ -623,8 +682,7 @@ public final class ClipStore: @unchecked Sendable {
         imagesDir: URL,
         now: Date
     ) throws -> String {
-        let fm = FileManager.default
-        try fm.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        try Self.prepareSecureImagesDirectory(at: imagesDir)
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -643,6 +701,8 @@ public final class ClipStore: @unchecked Sendable {
         let filename = "\(stamp)\(appTag)_\(shortHash).png"
         let fileURL = imagesDir.appendingPathComponent(filename, isDirectory: false)
         try pngData.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        Self.excludeFromBackup(fileURL)
         return fileURL.path
     }
 

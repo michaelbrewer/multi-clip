@@ -35,6 +35,7 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
     public var plainTextDefault: Bool
     public var maxItems: Int
     public var expiryHours: Int
+    public var sensitiveExpiryMinutes: Int
     public var maxStorageMB: Int
     public var maxItemSizeMB: Int
     public var pollIntervalMs: Int
@@ -50,13 +51,22 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
         "com.bitwarden.desktop",
         "com.apple.Passwords",
         "com.apple.keychainaccess",
-        "org.keepassxc.keepassxc"
+        "org.keepassxc.keepassxc",
+        "ch.protonmail.pass",
+        "me.proton.pass.electron",
+        "com.nordsec.nordpass",
+        "com.nordpass.macos",
+        "com.dashlane.Dashlane",
+        "in.sinew.Enpass-Desktop",
+        "com.lastpass.LastPass",
+        "com.strongboxsafe.Strongbox-Mac"
     ]
 
     public init(
         plainTextDefault: Bool = true,
         maxItems: Int = 200,
         expiryHours: Int = 168,
+        sensitiveExpiryMinutes: Int = 15,
         maxStorageMB: Int = 250,
         maxItemSizeMB: Int = 25,
         pollIntervalMs: Int = 350,
@@ -69,6 +79,7 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
         self.plainTextDefault = plainTextDefault
         self.maxItems = maxItems
         self.expiryHours = expiryHours
+        self.sensitiveExpiryMinutes = sensitiveExpiryMinutes
         self.maxStorageMB = maxStorageMB
         self.maxItemSizeMB = maxItemSizeMB
         self.pollIntervalMs = pollIntervalMs
@@ -85,6 +96,7 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
         self.plainTextDefault = try c.decodeIfPresent(Bool.self, forKey: .plainTextDefault) ?? d.plainTextDefault
         self.maxItems = try c.decodeIfPresent(Int.self, forKey: .maxItems) ?? d.maxItems
         self.expiryHours = try c.decodeIfPresent(Int.self, forKey: .expiryHours) ?? d.expiryHours
+        self.sensitiveExpiryMinutes = try c.decodeIfPresent(Int.self, forKey: .sensitiveExpiryMinutes) ?? d.sensitiveExpiryMinutes
         self.maxStorageMB = try c.decodeIfPresent(Int.self, forKey: .maxStorageMB) ?? d.maxStorageMB
         self.maxItemSizeMB = try c.decodeIfPresent(Int.self, forKey: .maxItemSizeMB) ?? d.maxItemSizeMB
         self.pollIntervalMs = try c.decodeIfPresent(Int.self, forKey: .pollIntervalMs) ?? d.pollIntervalMs
@@ -104,6 +116,7 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
         var copy = self
         copy.maxItems = max(1, min(copy.maxItems, 50_000))
         copy.expiryHours = max(0, copy.expiryHours)
+        copy.sensitiveExpiryMinutes = max(0, copy.sensitiveExpiryMinutes)
         copy.maxStorageMB = max(0, copy.maxStorageMB)
         copy.maxItemSizeMB = max(1, min(copy.maxItemSizeMB, 500))
         copy.pollIntervalMs = max(100, min(copy.pollIntervalMs, 5_000))
@@ -118,6 +131,7 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
         "plainTextDefault",
         "maxItems",
         "expiryHours",
+        "sensitiveExpiryMinutes",
         "maxStorageMB",
         "maxItemSizeMB",
         "pollIntervalMs",
@@ -133,6 +147,7 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
         case "plainTextDefault": return String(plainTextDefault)
         case "maxItems": return String(maxItems)
         case "expiryHours": return String(expiryHours)
+        case "sensitiveExpiryMinutes": return String(sensitiveExpiryMinutes)
         case "maxStorageMB": return String(maxStorageMB)
         case "maxItemSizeMB": return String(maxItemSizeMB)
         case "pollIntervalMs": return String(pollIntervalMs)
@@ -170,6 +185,7 @@ public struct MultiClipConfig: Codable, Equatable, Sendable {
         case "plainTextDefault": plainTextDefault = try parseBool(raw)
         case "maxItems": maxItems = try parseInt(raw)
         case "expiryHours": expiryHours = try parseInt(raw)
+        case "sensitiveExpiryMinutes": sensitiveExpiryMinutes = try parseInt(raw)
         case "maxStorageMB": maxStorageMB = try parseInt(raw)
         case "maxItemSizeMB": maxItemSizeMB = try parseInt(raw)
         case "pollIntervalMs": pollIntervalMs = try parseInt(raw)

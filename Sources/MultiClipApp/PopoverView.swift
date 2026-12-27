@@ -13,6 +13,21 @@ struct PopoverView: View {
                 SettingsView(model: model)
             } else {
                 headerBar
+                if model.isPaused {
+                    HStack(spacing: 6) {
+                        Image(systemName: "pause.circle.fill")
+                        Text("Recording paused — new copies won’t be saved")
+                        Spacer()
+                        Button("Resume") { model.togglePaused() }
+                            .buttonStyle(.borderless)
+                            .font(.caption.weight(.semibold))
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.orange.opacity(0.12))
+                }
                 Divider()
                 filterBar
                 Divider()
@@ -91,6 +106,15 @@ struct PopoverView: View {
             .help(model.config.plainTextDefault
                   ? "Plain-text default is ON (click to keep formatting)"
                   : "Plain-text default is OFF (click to strip formatting)")
+
+            Button {
+                model.togglePaused()
+            } label: {
+                Image(systemName: model.isPaused ? "play.circle.fill" : "pause.circle")
+                    .foregroundStyle(model.isPaused ? Color.orange : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(model.isPaused ? "Resume clipboard recording" : "Pause clipboard recording (for screen sharing / sensitive sessions)")
 
             Button {
                 model.openImagesFolder()

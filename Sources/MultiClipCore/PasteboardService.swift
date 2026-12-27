@@ -190,12 +190,21 @@ public enum PasteboardService {
         }
     }
 
-    public static func writePlainText(_ text: String, to pasteboard: NSPasteboard = .general, markInternal: Bool = true) {
+    public static func writePlainText(
+        _ text: String,
+        to pasteboard: NSPasteboard = .general,
+        markInternal: Bool = true,
+        concealed: Bool = false
+    ) {
         pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
         if markInternal {
             item.setData(Data(), forType: .multiClipInternal)
+        }
+        if concealed {
+            item.setData(Data(), forType: .concealed)
+            item.setData(Data(), forType: .transient)
         }
         pasteboard.writeObjects([item])
     }
@@ -241,7 +250,7 @@ public enum PasteboardService {
             switch item.kind {
             case .text:
                 guard let text = item.plainText else { return false }
-                writePlainText(text, to: pasteboard, markInternal: markInternal)
+                writePlainText(text, to: pasteboard, markInternal: markInternal, concealed: item.masked)
                 return true
 
             case .richText:
@@ -259,11 +268,15 @@ public enum PasteboardService {
                     if markInternal {
                         pbItem.setData(Data(), forType: .multiClipInternal)
                     }
+                    if item.masked {
+                        pbItem.setData(Data(), forType: .concealed)
+                        pbItem.setData(Data(), forType: .transient)
+                    }
                     pasteboard.clearContents()
                     return pasteboard.writeObjects([pbItem])
                 } else {
                     guard let text = item.plainText else { return false }
-                    writePlainText(text, to: pasteboard, markInternal: markInternal)
+                    writePlainText(text, to: pasteboard, markInternal: markInternal, concealed: item.masked)
                     return true
                 }
 
@@ -470,6 +483,8 @@ public final class PasteboardMonitor {
     private var timer: Timer?
     private var lastChangeCount: Int
     private var lastConfigModDate: Date?
+    private var lastPruneDate: Date = Date()
+    public var isPaused: Bool = false
     public private(set) var config: MultiClipConfig
     public var onChange: ((ClipItem?) -> Void)?
 
@@ -512,7 +527,7 @@ public final class PasteboardMonitor {
         self.config = newConfig.validated()
         try? ConfigStore.save(self.config, paths: paths)
         self.lastConfigModDate = ConfigStore.modificationDate(paths: paths)
-        try? store.prune(config: self.config)
+        _ = try? store.prune(config: self.config)
         if intervalChanged && timer != nil {
             start()
         }
@@ -535,11 +550,25 @@ public final class PasteboardMonitor {
         lastChangeCount = pasteboard.changeCount
     }
 
-    public func tick() {
+    public func tick(now: Date = Date()) {
         reloadConfigIfChanged()
+
+        // Periodically prune even while idle so short-TTL sensitive clips self-destruct on time.
+        if now.timeIntervalSince(lastPruneDate) >= 30 {
+            lastPruneDate = now
+            if let pruned = try? store.prune(config: config, now: now), pruned > 0 {
+                onChange?(nil)
+            }
+        }
+
         let current = pasteboard.changeCount
         guard current != lastChangeCount else { return }
         lastChangeCount = current
+
+        // While paused, drop incoming copies and advance changeCount so resuming never backfills them.
+        if isPaused {
+            return
+        }
 
         let frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         do {
@@ -547,7 +576,8 @@ public final class PasteboardMonitor {
                 from: pasteboard,
                 store: store,
                 config: config,
-                frontmostApp: frontApp
+                frontmostApp: frontApp,
+                now: now
             )
             // Plain-text stripping increments changeCount; resync so we don't re-read our rewrite.
             lastChangeCount = pasteboard.changeCount

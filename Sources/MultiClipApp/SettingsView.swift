@@ -76,6 +76,13 @@ struct SettingsView: View {
                         }
                         .onChange(of: draft.expiryHours) { _, _ in apply() }
 
+                        Picker("Auto-expire masked secrets after", selection: $draft.sensitiveExpiryMinutes) {
+                            ForEach(mergedOptions([1, 5, 15, 60, 0], current: draft.sensitiveExpiryMinutes, zeroAtEnd: true), id: \.self) { mins in
+                                Text(sensitiveExpiryLabel(mins)).tag(mins)
+                            }
+                        }
+                        .onChange(of: draft.sensitiveExpiryMinutes) { _, _ in apply() }
+
                         Picker("Max storage budget", selection: $draft.maxStorageMB) {
                             ForEach(mergedOptions([50, 100, 250, 500, 1024, 0], current: draft.maxStorageMB, zeroAtEnd: true), id: \.self) { mb in
                                 Text(storageLabel(mb)).tag(mb)
@@ -185,6 +192,15 @@ struct SettingsView: View {
         case 168: return "7 days"
         case 720: return "30 days"
         default: return "\(hours) hours"
+        }
+    }
+
+    private func sensitiveExpiryLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "Same as normal"
+        case 1: return "1 minute"
+        case 60: return "1 hour"
+        default: return "\(minutes) minutes"
         }
     }
 

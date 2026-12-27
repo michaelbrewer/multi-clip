@@ -27,6 +27,7 @@ final class AppModel: ObservableObject {
     }
     @Published var selectedIndex: Int = 0
     @Published var showingSettings: Bool = false
+    @Published var isPaused: Bool = false
     @Published var toastMessage: String?
     @Published var focusSearchTrigger: Int = 0
 
@@ -46,10 +47,7 @@ final class AppModel: ObservableObject {
         self.monitor = PasteboardMonitor(pasteboard: .general, store: store, paths: paths, config: initialConfig)
         self.thumbCache.countLimit = 80
 
-        try? FileManager.default.createDirectory(
-            at: initialConfig.resolvedImagesURL,
-            withIntermediateDirectories: true
-        )
+        try? ClipStore.prepareSecureImagesDirectory(at: initialConfig.resolvedImagesURL)
 
         self.monitor.onChange = { [weak self] _ in
             Task { @MainActor in
@@ -66,6 +64,7 @@ final class AppModel: ObservableObject {
             config = monitor.config
             onConfigChanged?(config)
         }
+        _ = try? store.prune(config: config)
         do {
             let fetched: [ClipItem]
             switch filter {
@@ -94,12 +93,19 @@ final class AppModel: ObservableObject {
         let validated = updated.validated()
         config = validated
         monitor.updateConfig(validated)
-        try? FileManager.default.createDirectory(
-            at: validated.resolvedImagesURL,
-            withIntermediateDirectories: true
-        )
+        try? ClipStore.prepareSecureImagesDirectory(at: validated.resolvedImagesURL)
         onConfigChanged?(validated)
         refresh()
+    }
+
+    func togglePaused() {
+        isPaused.toggle()
+        monitor.isPaused = isPaused
+        if !isPaused {
+            monitor.syncChangeCount()
+        }
+        onConfigChanged?(config)
+        showToast(isPaused ? "Clipboard recording paused" : "Clipboard recording resumed")
     }
 
     func togglePlainTextDefault() {
@@ -154,7 +160,7 @@ final class AppModel: ObservableObject {
 
     func openImagesFolder() {
         let dir = config.resolvedImagesURL
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? ClipStore.prepareSecureImagesDirectory(at: dir)
         NSWorkspace.shared.open(dir)
     }
 
@@ -378,13 +384,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func updateStatusIcon(config: MultiClipConfig) {
         guard let button = statusItem.button else { return }
-        let symbolName = config.plainTextDefault ? "doc.on.clipboard.fill" : "doc.on.clipboard"
+        let symbolName: String
+        if model.isPaused {
+            symbolName = "pause.circle"
+        } else {
+            symbolName = config.plainTextDefault ? "doc.on.clipboard.fill" : "doc.on.clipboard"
+        }
         let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "MultiClip")
         img?.isTemplate = true
         button.image = img
-        button.toolTip = config.plainTextDefault
-            ? "MultiClip (Plain-text default ON · ⌥⇧V)"
-            : "MultiClip (Keeping formatting · ⌥⇧V)"
+        if model.isPaused {
+            button.toolTip = "MultiClip (PAUSED · ⌥⇧V)"
+        } else {
+            button.toolTip = config.plainTextDefault
+                ? "MultiClip (Plain-text default ON · ⌥⇧V)"
+                : "MultiClip (Keeping formatting · ⌥⇧V)"
+        }
     }
 
     private func dismissAndRestoreFocus() {

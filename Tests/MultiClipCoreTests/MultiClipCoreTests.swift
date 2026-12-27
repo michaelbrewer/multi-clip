@@ -612,4 +612,97 @@ final class MultiClipCoreTests: XCTestCase {
         try store.delete(id: savedThroughDirLink.id, imagesDir: imagesDir)
         XCTAssertTrue(fm.fileExists(atPath: realOutsideTarget.path))
     }
+
+    func testSensitiveShortTTLAndMonitorPause() throws {
+        var cfg = config!
+        cfg.expiryHours = 168
+        cfg.sensitiveExpiryMinutes = 15
+        cfg.maskSensitiveData = true
+
+        let t0 = Date(timeIntervalSince1970: 50_000)
+        _ = try store.save(draft: ClipDraft(kind: .text, plainText: "normal-note"), config: cfg, now: t0)
+        _ = try store.save(draft: ClipDraft(kind: .text, plainText: "4242-4242-4242-4242"), config: cfg, now: t0)
+        let pinnedCard = try XCTUnwrap(
+            store.save(draft: ClipDraft(kind: .text, plainText: "5555 5555 5555 4444"), config: cfg, now: t0)
+        )
+        try store.setPinned(id: pinnedCard.id, pinned: true)
+
+        // 16 minutes later: unpinned masked card expires, normal note and pinned card survive
+        let pruned = try store.prune(config: cfg, now: t0.addingTimeInterval(16 * 60))
+        XCTAssertEqual(pruned, 1)
+        let remaining = try store.list(limit: 10)
+        XCTAssertEqual(Set(remaining.compactMap(\.plainText)), ["normal-note", "5555 5555 5555 4444"])
+
+        // Paused monitor drops copies and does not backfill on resume
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let monitor = PasteboardMonitor(pasteboard: pb, store: store, paths: paths, config: cfg)
+        monitor.isPaused = true
+
+        pb.clearContents()
+        pb.setString("copied-while-paused", forType: .string)
+        monitor.tick(now: t0.addingTimeInterval(20 * 60))
+
+        monitor.isPaused = false
+        monitor.tick(now: t0.addingTimeInterval(20 * 60 + 1))
+
+        let allTexts = Set(try store.list(limit: 20).compactMap(\.plainText))
+        XCTAssertFalse(allTexts.contains("copied-while-paused"))
+    }
+
+    func testBackupExclusionPermissionsSecureDeleteAndConcealedRestore() throws {
+        // 1. Time Machine exclusion on appSupportDir and DB
+        let dirValues = try paths.appSupportDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        let dbValues = try paths.databaseURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(dirValues.isExcludedFromBackup, true)
+        XCTAssertEqual(dbValues.isExcludedFromBackup, true)
+
+        // 2. Materialized image gets 0600 permissions + backup exclusion
+        let png = try XCTUnwrap(PasteboardService.normalizeToPNG(data: makeTestImageTIFF(width: 4, height: 4), isAlreadyPNG: false))
+        let imgItem = try XCTUnwrap(
+            store.save(
+                draft: ClipDraft(kind: .image, pngData: png.pngData, imageWidth: png.width, imageHeight: png.height),
+                config: config
+            )
+        )
+        let imgURL = URL(fileURLWithPath: try XCTUnwrap(imgItem.imagePath))
+        let imgValues = try imgURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(imgValues.isExcludedFromBackup, true)
+        let perms = try FileManager.default.attributesOfItem(atPath: imgURL.path)[.posixPermissions] as? Int
+        XCTAssertEqual(perms, 0o600)
+
+        // 3. Restoring a masked item tags pasteboard with ConcealedType + TransientType
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let secretMarker = "sk_" + "test_" + "UniqueDeleteVerify99887766"
+        let secretItem = try XCTUnwrap(
+            store.save(draft: ClipDraft(kind: .text, plainText: secretMarker), config: config)
+        )
+        XCTAssertTrue(secretItem.masked)
+        XCTAssertTrue(PasteboardService.write(item: secretItem, mode: .plain, to: pb, markInternal: true))
+        let restoredTypes = Set(pb.types ?? [])
+        XCTAssertTrue(restoredTypes.contains(.concealed))
+        XCTAssertTrue(restoredTypes.contains(.transient))
+        XCTAssertEqual(pb.string(forType: .string), secretMarker)
+
+        // Normal item does NOT set ConcealedType
+        let normalItem = try XCTUnwrap(
+            store.save(draft: ClipDraft(kind: .text, plainText: "ordinary text"), config: config)
+        )
+        XCTAssertTrue(PasteboardService.write(item: normalItem, mode: .plain, to: pb, markInternal: true))
+        XCTAssertFalse(Set(pb.types ?? []).contains(.concealed))
+
+        // 4. clear() with secure_delete + wal_checkpoint + VACUUM physically removes deleted secret bytes from disk
+        try store.clear(includePinned: true, imagesDir: config.resolvedImagesURL)
+        let dbBytes = try Data(contentsOf: paths.databaseURL)
+        XCTAssertNil(dbBytes.range(of: Data(secretMarker.utf8)))
+    }
+
+    func testDisplaySanitizerStripsANSIEscapesAndControlChars() throws {
+        let hostile = "\u{001B}[31mFake Error\u{001B}[0m\u{001B}]52;c;ZGF0YQ==\u{0007}\r\u{0000}safe\ttext\u{001B}[2J"
+        let cleaned = ClipItem.sanitizeForDisplay(hostile)
+        XCTAssertEqual(cleaned, "Fake Error safe text")
+        XCTAssertFalse(cleaned.contains("\u{001B}"))
+        XCTAssertFalse(cleaned.contains("\r"))
+    }
 }

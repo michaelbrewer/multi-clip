@@ -152,11 +152,7 @@ public struct ClipItem: Identifiable, Codable, Equatable, Sendable {
             } else {
                 raw = plainText ?? ""
             }
-            let collapsed = raw
-                .replacingOccurrences(of: "\r\n", with: " ")
-                .replacingOccurrences(of: "\n", with: " ")
-                .replacingOccurrences(of: "\t", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let collapsed = Self.sanitizeForDisplay(raw)
             if collapsed.count > 120 {
                 return String(collapsed.prefix(120)) + "…"
             }
@@ -181,6 +177,30 @@ public struct ClipItem: Identifiable, Codable, Equatable, Sendable {
 
     public var formattedByteSize: String {
         ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)
+    }
+
+    private static let ansiEscapeRegex = try! NSRegularExpression(
+        pattern: #"\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\|$)|[@-Z\\-_])"#
+    )
+
+    /// Strips ANSI escape sequences and C0/C1 control characters so untrusted clips cannot spoof
+    /// terminal output or inject escape sequences in `mclip list`/`search` or the popover preview.
+    public static func sanitizeForDisplay(_ raw: String) -> String {
+        let range = NSRange(location: 0, length: (raw as NSString).length)
+        let withoutANSI = ansiEscapeRegex.stringByReplacingMatches(in: raw, range: range, withTemplate: "")
+        var out = ""
+        out.reserveCapacity(withoutANSI.count)
+        for scalar in withoutANSI.unicodeScalars {
+            let v = scalar.value
+            if v == 0x0A || v == 0x0D || v == 0x09 {
+                out.append(" ")
+            } else if v < 0x20 || v == 0x7F || (v >= 0x80 && v <= 0x9F) {
+                continue
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

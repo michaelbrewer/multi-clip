@@ -105,7 +105,7 @@ func run() throws {
         try handleStats(store: store, config: config, paths: paths)
     case "open-images":
         let dir = config.resolvedImagesURL
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try ClipStore.prepareSecureImagesDirectory(at: dir)
         NSWorkspace.shared.open(dir)
         print(dir.path)
     case "capture":
@@ -590,11 +590,13 @@ private func handleStats(store: ClipStore, config: MultiClipConfig, paths: Multi
     let stats = try store.stats()
     let sizeStr = ByteCountFormatter.string(fromByteCount: stats.totalBytes, countStyle: .file)
     let expiryStr = config.expiryHours == 0 ? "never" : "\(config.expiryHours)h"
+    let sensitiveStr = config.sensitiveExpiryMinutes == 0 ? "same as normal" : "\(config.sensitiveExpiryMinutes)m"
     print("""
     Items:             \(stats.totalItems) (\(stats.pinnedItems) pinned, \(stats.imageItems) images)
     Storage used:      \(sizeStr) / \(config.maxStorageMB == 0 ? "unlimited" : "\(config.maxStorageMB) MB")
     Max items:         \(config.maxItems)
     Auto-expire:       \(expiryStr)
+    Sensitive expiry:  \(sensitiveStr)
     Plain-text default:\(config.plainTextDefault ? " ON" : " OFF")
     Mask PII/secrets:  \(config.maskSensitiveData ? "ON" : "OFF")
     Images folder:     \(config.resolvedImagesURL.path)
